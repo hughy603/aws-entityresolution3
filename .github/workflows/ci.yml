@@ -1,0 +1,211 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - qat
+          - prd
+
+jobs:
+  setup:
+    name: Setup
+    runs-on: ubuntu-latest
+    outputs:
+      python_version: ${{ steps.set-python-version.outputs.version }}
+      poetry_version: ${{ steps.set-poetry-version.outputs.version }}
+    steps:
+      - name: Set Python version
+        id: set-python-version
+        run: echo "version=3.11" >> $GITHUB_OUTPUT
+
+      - name: Set Poetry version
+        id: set-poetry-version
+        run: echo "version=latest" >> $GITHUB_OUTPUT
+
+  test:
+    name: Test
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python ${{ needs.setup.outputs.python_version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ needs.setup.outputs.python_version }}
+          cache: 'poetry'
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ needs.setup.outputs.poetry_version }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --with dev
+
+      - name: Run tests
+        run: poetry run pytest --cov=src --cov-report=term-missing
+
+  lint:
+    name: Lint
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python ${{ needs.setup.outputs.python_version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ needs.setup.outputs.python_version }}
+          cache: 'poetry'
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ needs.setup.outputs.poetry_version }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --with dev
+
+      - name: Run linting
+        run: |
+          poetry run flake8 src/
+          poetry run black --check src/
+          poetry run isort --check-only src/
+          poetry run mypy src/
+          poetry run cfn-lint template/template.yaml
+
+  version:
+    name: Version Management
+    needs: [test, lint]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python ${{ needs.setup.outputs.python_version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ needs.setup.outputs.python_version }}
+          cache: 'poetry'
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ needs.setup.outputs.poetry_version }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --with dev
+
+      - name: Check conventional commits
+        run: poetry run cz check --rev-range origin/main..HEAD
+
+      - name: Bump version
+        run: |
+          poetry run semantic-release version --noop
+          poetry run semantic-release publish --noop
+
+      - name: Update versions
+        run: poetry run python scripts/version_manager.py $(poetry version -s)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          body_path: CHANGELOG.md
+          generate_release_notes: false
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy:
+    name: Deploy
+    needs: [test, lint, version]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || (github.ref == 'refs/heads/develop' && 'dev') || (github.ref == 'refs/heads/main' && 'qat') }}
+    strategy:
+      matrix:
+        environment: [dev, qat, prd]
+        include:
+          - environment: dev
+            branch: develop
+            stack_name: entity-resolution-app-dev
+          - environment: qat
+            branch: main
+            stack_name: entity-resolution-app-qat
+          - environment: prd
+            branch: main
+            stack_name: entity-resolution-app-prd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python ${{ needs.setup.outputs.python_version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ needs.setup.outputs.python_version }}
+          cache: 'poetry'
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ needs.setup.outputs.poetry_version }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Install dependencies
+        run: poetry install --no-interaction --with dev
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Build SAM application
+        run: poetry run sam build -t template/template.yaml
+
+      - name: Deploy
+        if: github.ref == 'refs/heads/${{ matrix.branch }}' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == matrix.environment)
+        run: |
+          poetry run sam deploy \
+            --stack-name ${{ matrix.stack_name }} \
+            --parameter-overrides \
+              Environment=${{ matrix.environment }} \
+              ApplicationId=app1234 \
+              InputS3Uri=${{ secrets.INPUT_S3_URI }} \
+              OutputS3Uri=${{ secrets.OUTPUT_S3_URI }} \
+              KmsKeyArn=${{ secrets.KMS_KEY_ARN }} \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --tags "Environment=${{ matrix.environment }}" "Billing=app1234"

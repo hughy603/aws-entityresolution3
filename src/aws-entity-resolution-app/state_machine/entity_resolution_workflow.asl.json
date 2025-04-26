@@ -1,0 +1,55 @@
+{
+  "Comment": "Entity Resolution Workflow for Customer 360 with Snowflake Integration",
+  "StartAt": "InitiateEntityResolution",
+  "States": {
+    "InitiateEntityResolution": {
+      "Type": "Task",
+      "Resource": "${InitiateEntityResolutionFunction}",
+      "Parameters": {
+        "input_location.$": "$.input_location",
+        "execution_id.$": "$$.Execution.Id"
+      },
+      "ResultPath": "$.workflow_result",
+      "Next": "WaitForCompletion"
+    },
+    "WaitForCompletion": {
+      "Type": "Wait",
+      "Seconds": 60,
+      "Next": "CheckJobStatus"
+    },
+    "CheckJobStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:entityresolution:getMatchingJob",
+      "Parameters": {
+        "JobId.$": "$.workflow_result.job_id"
+      },
+      "ResultPath": "$.job_status",
+      "Next": "EvaluateJobStatus"
+    },
+    "EvaluateJobStatus": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.job_status.JobStatus",
+          "StringEquals": "COMPLETED",
+          "Next": "JobSucceeded"
+        },
+        {
+          "Variable": "$.job_status.JobStatus",
+          "StringEquals": "FAILED",
+          "Next": "JobFailed"
+        }
+      ],
+      "Default": "WaitForCompletion"
+    },
+    "JobSucceeded": {
+      "Type": "Succeed",
+      "OutputPath": "$.workflow_result"
+    },
+    "JobFailed": {
+      "Type": "Fail",
+      "Cause": "Entity Resolution Job Failed",
+      "Error": "EntityResolutionFailure"
+    }
+  }
+}

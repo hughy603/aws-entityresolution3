@@ -1,0 +1,271 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: AWS Entity Resolution Customer 360 Application with ML Rules
+
+Parameters:
+  Version:
+    Type: String
+    Default: 0.1.0
+    Description: Application version (follows semantic versioning)
+
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - qat
+      - prd
+    Description: SDLC Environment
+
+  ApplicationId:
+    Type: String
+    Default: app1234
+    Description: Application identifier for billing
+
+  InputS3Uri:
+    Type: String
+    Description: S3 URI for input data
+
+  OutputS3Uri:
+    Type: String
+    Description: S3 URI for output data (where Snowflake will load from)
+
+  KmsKeyArn:
+    Type: String
+    Description: ARN of the KMS key for encryption
+
+Globals:
+  Function:
+    Timeout: 60
+    MemorySize: 512
+    Runtime: python3.9
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref Environment
+        APPLICATION_ID: !Ref ApplicationId
+
+Resources:
+  # IAM Role for Lambda functions to interact with Entity Resolution
+  EntityResolutionLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: EntityResolutionAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - entityresolution:*
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref KmsKeyArn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub ${InputS3Uri}
+                  - !Sub ${InputS3Uri}/*
+                  - !Sub ${OutputS3Uri}
+                  - !Sub ${OutputS3Uri}/*
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Billing
+          Value: !Ref ApplicationId
+        - Key: Version
+          Value: !Ref Version
+
+  # DynamoDB Table to track entity resolution matching results
+  MatchingTrackingTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${ApplicationId}-matching-tracking-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: RecordId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: RecordId
+          KeyType: HASH
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Billing
+          Value: !Ref ApplicationId
+        - Key: Version
+          Value: !Ref Version
+
+  # Schema Mapping for Entity Resolution
+  CustomerSchemaMapping:
+    Type: AWS::EntityResolution::SchemaMapping
+    Properties:
+      SchemaName: !Sub ${ApplicationId}-schema-${Environment}
+      MappedInputFields:
+        - FieldName: CustomerId
+          Type: UNIQUE_ID
+        - FieldName: FirstName
+          Type: NAME_FIRST
+        - FieldName: LastName
+          Type: NAME_LAST
+        - FieldName: Email
+          Type: EMAIL_ADDRESS
+        - FieldName: Phone
+          Type: PHONE_NUMBER
+        - FieldName: Address
+          Type: ADDRESS_STREET1
+        - FieldName: City
+          Type: ADDRESS_CITY
+        - FieldName: State
+          Type: ADDRESS_STATE
+        - FieldName: Zipcode
+          Type: ADDRESS_POSTALCODE
+        - FieldName: AccountId
+          Type: UNIQUE_ID
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Billing
+          Value: !Ref ApplicationId
+        - Key: Version
+          Value: !Ref Version
+
+  # ML Match Configuration for Entity Resolution
+  CustomerMLMatchConfig:
+    Type: AWS::EntityResolution::MatchingWorkflow
+    Properties:
+      Description: ML-based matching workflow for customer data resolution
+      WorkflowName: !Sub ${ApplicationId}-ml-match-workflow-${Environment}
+      RoleArn: !GetAtt EntityResolutionLambdaRole.Arn
+      InputSourceConfig:
+        - InputSourceARN: !Sub ${InputS3Uri}
+          SchemaArn: !GetAtt CustomerSchemaMapping.SchemaArn
+      OutputSourceConfig:
+        - OutputS3Path: !Ref OutputS3Uri
+          KMSArn: !Ref KmsKeyArn
+          ApplyNormalization: true
+          Output:
+            - Hashed: true
+              Name: CustomerId
+            - Hashed: true
+              Name: FirstName
+            - Hashed: true
+              Name: LastName
+            - Hashed: true
+              Name: Email
+            - Hashed: false
+              Name: MatchId
+            - Hashed: false
+              Name: MatchConfidence
+            - Hashed: false
+              Name: MatchGroup
+      ResolutionTechniques:
+        ResolutionType: ML_MATCHING
+        RuleBasedProperties:
+          AttributeMatchingModel: MANY_TO_MANY
+          Rules:
+            - RuleName: CustomerMatch
+              MatchingKeys:
+                - FirstName
+                - LastName
+                - Email
+                - Phone
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Billing
+          Value: !Ref ApplicationId
+        - Key: Version
+          Value: !Ref Version
+
+  # Lambda to initiate entity resolution process
+  InitiateEntityResolutionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/initiate_resolution/
+      Handler: app.lambda_handler
+      Role: !GetAtt EntityResolutionLambdaRole.Arn
+      Environment:
+        Variables:
+          WORKFLOW_NAME: !Ref CustomerMLMatchConfig
+          TRACKING_TABLE: !Ref MatchingTrackingTable
+          INPUT_S3_URI: !Ref InputS3Uri
+          OUTPUT_S3_URI: !Ref OutputS3Uri
+          KMS_KEY_ARN: !Ref KmsKeyArn
+      Tags:
+        Environment: !Ref Environment
+        Billing: !Ref ApplicationId
+        Version: !Ref Version
+
+  # Step Functions State Machine to orchestrate the Entity Resolution workflow
+  EntityResolutionStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      DefinitionUri: ../src/state_machine/entity_resolution_workflow.asl.json
+      Role: !GetAtt StateMachineExecutionRole.Arn
+      Tags:
+        Environment: !Ref Environment
+        Billing: !Ref ApplicationId
+        Version: !Ref Version
+
+  # IAM Role for Step Functions
+  StateMachineExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeLambda
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource:
+                  - !GetAtt InitiateEntityResolutionFunction.Arn
+              - Effect: Allow
+                Action:
+                  - entityresolution:GetMatchingJob
+                Resource: '*'
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Billing
+          Value: !Ref ApplicationId
+        - Key: Version
+          Value: !Ref Version
+
+Outputs:
+  StateMachineArn:
+    Description: ARN of the Entity Resolution State Machine
+    Value: !Ref EntityResolutionStateMachine
+
+  MatchingTrackingTableName:
+    Description: Name of the DynamoDB table tracking entity matching results
+    Value: !Ref MatchingTrackingTable
+
+  WorkflowName:
+    Description: Name of the Entity Resolution Matching Workflow
+    Value: !Ref CustomerMLMatchConfig

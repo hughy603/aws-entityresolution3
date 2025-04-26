@@ -1,0 +1,47 @@
+version = 0.1
+[default]
+[default.deploy]
+[default.deploy.parameters]
+stack_name = "entity-resolution-app"
+s3_bucket = "aws-sam-cli-managed-default-samclisourcebucket"
+s3_prefix = "entity-resolution-app"
+region = "us-east-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+disable_rollback = false
+
+[dev]
+[dev.deploy]
+[dev.deploy.parameters]
+stack_name = "entity-resolution-app-dev"
+s3_bucket = "aws-sam-cli-managed-default-samclisourcebucket-dev"
+s3_prefix = "entity-resolution-app-dev"
+region = "us-east-1"
+parameter_overrides = "Environment=dev ApplicationId=app1234"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+tags = "Environment=dev Billing=app1234"
+
+[qat]
+[qat.deploy]
+[qat.deploy.parameters]
+stack_name = "entity-resolution-app-qat"
+s3_bucket = "aws-sam-cli-managed-default-samclisourcebucket-qat"
+s3_prefix = "entity-resolution-app-qat"
+region = "us-east-1"
+parameter_overrides = "Environment=qat ApplicationId=app1234"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+tags = "Environment=qat Billing=app1234"
+
+[prd]
+[prd.deploy]
+[prd.deploy.parameters]
+stack_name = "entity-resolution-app-prd"
+s3_bucket = "aws-sam-cli-managed-default-samclisourcebucket-prd"
+s3_prefix = "entity-resolution-app-prd"
+region = "us-east-1"
+parameter_overrides = "Environment=prd ApplicationId=app1234"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+tags = "Environment=prd Billing=app1234"

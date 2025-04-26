@@ -1,0 +1,218 @@
+name: Entity Resolution Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - qat
+          - prd
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pytest-cov
+          pip install -r requirements.txt
+
+      - name: Run tests
+        run: |
+          pytest --cov=src tests/
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install flake8 black cfn-lint
+          pip install -r requirements.txt
+
+      - name: Run Python linting
+        run: |
+          flake8 src/
+          black --check src/
+
+      - name: Run CloudFormation linting
+        run: |
+          cfn-lint aws-entity-resolution-app/template/template.yaml
+
+  deploy-dev:
+    name: Deploy to DEV
+    needs: [test, lint]
+    if: github.ref == 'refs/heads/develop' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'dev')
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install aws-sam-cli cfn-lint
+
+      - name: Validate CloudFormation template
+        run: |
+          cfn-lint aws-entity-resolution-app/template/template.yaml
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Build SAM application
+        run: |
+          sam build -t aws-entity-resolution-app/template/template.yaml
+
+      - name: Deploy to DEV
+        run: |
+          sam deploy --stack-name entity-resolution-app-dev \
+            --parameter-overrides Environment=dev ApplicationId=app1234 \
+            InputS3Uri=${{ secrets.INPUT_S3_URI }} \
+            OutputS3Uri=${{ secrets.OUTPUT_S3_URI }} \
+            KmsKeyArn=${{ secrets.KMS_KEY_ARN }} \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --tags "Environment=dev" "Billing=app1234"
+
+  deploy-qat:
+    name: Deploy to QAT
+    needs: [deploy-dev]
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'qat')
+    runs-on: ubuntu-latest
+    environment: qat
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install aws-sam-cli cfn-lint
+
+      - name: Validate CloudFormation template
+        run: |
+          cfn-lint aws-entity-resolution-app/template/template.yaml
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Build SAM application
+        run: |
+          sam build -t aws-entity-resolution-app/template/template.yaml
+
+      - name: Deploy to QAT
+        run: |
+          sam deploy --stack-name entity-resolution-app-qat \
+            --parameter-overrides Environment=qat ApplicationId=app1234 \
+            InputS3Uri=${{ secrets.INPUT_S3_URI }} \
+            OutputS3Uri=${{ secrets.OUTPUT_S3_URI }} \
+            KmsKeyArn=${{ secrets.KMS_KEY_ARN }} \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --tags "Environment=qat" "Billing=app1234"
+
+  deploy-prd:
+    name: Deploy to PRD
+    needs: [deploy-qat]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'prd')
+    runs-on: ubuntu-latest
+    environment: prd
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install aws-sam-cli cfn-lint
+
+      - name: Validate CloudFormation template
+        run: |
+          cfn-lint aws-entity-resolution-app/template/template.yaml
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Build SAM application
+        run: |
+          sam build -t aws-entity-resolution-app/template/template.yaml
+
+      - name: Deploy to PRD
+        run: |
+          sam deploy --stack-name entity-resolution-app-prd \
+            --parameter-overrides Environment=prd ApplicationId=app1234 \
+            InputS3Uri=${{ secrets.INPUT_S3_URI }} \
+            OutputS3Uri=${{ secrets.OUTPUT_S3_URI }} \
+            KmsKeyArn=${{ secrets.KMS_KEY_ARN }} \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --tags "Environment=prd" "Billing=app1234"

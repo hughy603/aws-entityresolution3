@@ -1,0 +1,149 @@
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[project]
+name = "aws-entity-resolution-app"
+version = "0.0.0"  # This will be managed by semantic-release
+description = "AWS Entity Resolution Application for Customer 360 use case"
+authors = [
+    {name = "Your Name", email = "your.email@example.com"}
+]
+readme = "README.md"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+    "boto3>=1.28.57",
+]
+
+[tool.poetry]
+packages = [
+    { include = "src" }
+]
+
+[tool.poetry.group.dev.dependencies]
+cfn-lint = "^1.34.2"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.2",
+    "pytest-cov>=4.1.0",
+    "ruff>=0.1.9",
+    "mypy>=1.5.1",
+    "pre-commit>=3.4.0",
+    "python-semantic-release>=8.0.0",
+    "commitizen>=3.5.3",
+    "toml>=0.10.2",
+]
+
+[tool.poetry-dynamic-versioning]
+enable = true
+vcs = "git"
+style = "semver"
+pattern = "^v?(?P<base>\\d+\\.\\d+\\.\\d+)$"
+format-jinja = """
+{%- if distance == 0 -%}
+{{base}}
+{%- else -%}
+{{base}}.dev{{distance}}+{{commit}}
+{%- endif -%}
+"""
+
+[tool.semantic_release]
+branch = "main"
+upload_to_pypi = false
+upload_to_release = true
+build_command = "poetry build"
+commit_parser = "semantic_release.history.angular_parser"
+major_on_zero = false
+tag_format = "v{version}"
+commit_message = "chore(release): {version} [skip ci]"
+version_source = "tag"
+version_variable = "src/version.py:__version__"
+changelog_file = "CHANGELOG.md"
+changelog_components = ["feat", "fix", "perf", "refactor", "docs", "style", "test", "build", "ci", "chore"]
+changelog_categories = [
+    {title = "Features", type = "feat"},
+    {title = "Bug Fixes", type = "fix"},
+    {title = "Performance Improvements", type = "perf"},
+    {title = "Code Refactoring", type = "refactor"},
+    {title = "Documentation", type = "docs"},
+    {title = "Style Changes", type = "style"},
+    {title = "Tests", type = "test"},
+    {title = "Build System", type = "build"},
+    {title = "CI/CD", type = "ci"},
+    {title = "Chores", type = "chore"}
+]
+
+[tool.semantic_release.hooks]
+pre_release = "python -c \"import sys; sys.path.append('.'); from scripts.sync_cf_version import update_cf_version; update_cf_version()\""
+post_version_bump = "python -c \"import sys; sys.path.append('.'); from scripts.sync_cf_version import update_cf_version; update_cf_version()\""
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+tag_format = "v$version"
+version_provider = "poetry"
+update_changelog_on_bump = true
+version_files = [
+    "src/version.py:__version__",
+    "pyproject.toml:version",
+    "template/template.yaml:Version.Default",
+]
+major_version_zero = false
+bump_message = "bump: version $current_version → $new_version [skip ci]"
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "C",    # mccabe complexity
+    "B",    # flake8-bugbear
+    "Q",    # flake8-quotes
+    "UP",   # pyupgrade
+    "RUF",  # ruff-specific rules
+]
+ignore = ["E203", "E501", "Q000"]
+exclude = [
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+    "*.egg-info",
+    ".venv",
+    "venv",
+    "env",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+combine-as-imports = true
+force-single-line = false
+force-sort-within-sections = true
+order-by-type = true
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+
+[tool.ruff.format]
+indent-style = "space"
+line-ending = "auto"
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+addopts = "--cov=src --cov-report=term-missing"
+python_functions = "test_*"
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["tests/*"]
