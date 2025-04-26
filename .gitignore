@@ -31,6 +31,9 @@ coverage.xml
 *.cover
 .hypothesis/
 .pytest_cache/
+.pytest/
+test-results/
+.coverage.*
 
 # Environments
 .env
@@ -40,27 +43,72 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+.poetry/
+.pip/
+pip-log.txt
+pip-delete-this-directory.txt
 
-# AWS SAM
+# AWS SAM and CloudFormation
 .aws-sam/
 packaged.yaml
+samconfig.toml
 samconfig.toml.backup
+*.template.yaml
+*.template.yml
+*.cfn.yaml
+*.cfn.yml
+aws-sam-cli-manifest.json
 
-# IDE
+# IDE and Editor
 .idea/
 .vscode/
 *.swp
 *.swo
 .DS_Store
+*.sublime-workspace
+*.sublime-project
+*.code-workspace
+.history/
 
-# MyPy
+# Type checking and linting
 .mypy_cache/
+.ruff_cache/
+.pytype/
+.pyre/
+.pyright/
 
-# Local dev
+# Local development
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+.env.*.local
+*.local.yaml
+*.local.yml
+*.local.json
 
-# Logs
+# Logs and databases
 *.log
+*.sqlite
+*.sqlite3
+*.db
+
+# Build and package
+target/
+*.tar.gz
+*.zip
+*.rar
+*.7z
+
+# Documentation
+docs/_build/
+site/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.backup
+*.old
+*.orig
+*.rej
